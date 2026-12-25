@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ridge Trail</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body {
+      background: #1c1917;
+      color: #f5f5f4;
+      font-family: Arial, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 12px;
+      gap: 10px;
+    }
+    .bar {
+      width: 760px;
+      max-width: 100%;
+      background: #292524;
+      border: 1px solid #57534e;
+      border-radius: 8px;
+      padding: 10px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 14px;
+    }
+    canvas {
+      width: 760px;
+      max-width: 100%;
+      height: 420px;
+      background: #b8c9d4;
+      border: 2px solid #57534e;
+      border-radius: 8px;
+      display: block;
+    }
+    .controls {
+      width: 760px;
+      max-width: 100%;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+    }
+    button {
+      padding: 12px 8px;
+      border-radius: 8px;
+      border: 1px solid #78716c;
+      background: #292524;
+      color: #fff;
+      font-weight: bold;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button:active, button.active {
+      background: #d97706;
+    }
+    .status {
+      font-size: 13px;
+      color: #fbbf24;
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <div><strong>RIDGE TRAIL</strong></div>
+    <div>Level: <span id="lvl">1/3</span></div>
+    <div>Progress: <span id="prog">0%</span></div>
+    <div>Time: <span id="time">0.0s</span></div>
+  </div>
+
+  <canvas id="c" width="760" height="420"></canvas>
+  <div class="status" id="status">Use W/S/A/D or Arrow keys to ride. Press R to restart.</div>
+
+  <div class="controls">
+    <button id="bLeft">Lean Back (A)</button>
+    <button id="bRight">Lean Fwd (D)</button>
+    <button id="bBrake">Brake (S)</button>
+    <button id="bGas">Pedal (W)</button>
+    <button id="bReset">Restart (R)</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    const lvlEl = document.getElementById("lvl");
+    const progEl = document.getElementById("prog");
+    const timeEl = document.getElementById("time");
+    const statusEl = document.getElementById("status");
+
+    const levels = [
+      { len: 2400, amp1: 30, amp2: 18, freq1: 0.008, freq2: 0.022, base: 300 },
+      { len: 2900, amp1: 45, amp2: 24, freq1: 0.011, freq2: 0.029, base: 295 },
+      { len: 3400, amp1: 55, amp2: 28, freq1: 0.013, freq2: 0.036, base: 290 }
+    ];
+
+    let lvl = 0;
+    let keys = { gas: false, brake: false, left: false, right: false };
+    let bike, camX, time, dead, won, last;
+
+    function groundY(x) {
+      if (x < 220) return levels[lvl].base;
+      const L = levels[lvl];
+      const climb = lvl === 2 ? Math.min(80, (x - 220) * 0.025) : 0;
+      return L.base - climb - Math.sin(x * L.freq1) * L.amp1 - Math.cos(x * L.freq2) * L.amp2;
+    }
+
+    function groundAngle(x) {
+      return Math.atan2(groundY(x + 12) - groundY(x - 12), 24);
+    }
+
+    function reset(nextLevel = false) {
+      if (nextLevel) lvl = (lvl + 1) % levels.length;
+      bike = { x: 120, y: groundY(120) - 24, vx: 0, vy: 0, ang: 0, vAng: 0, wheel: 0, grounded: true };
+      camX = 0;
+      time = 0;
+      dead = false;
+      won = false;
+      lvlEl.textContent = (lvl + 1) + "/" + levels.length;
+      statusEl.textContent = "Pedal with W/Up, balance with A/D or Left/Right.";
+    }
+
+    function update(dt) {
+      if (dead || won) return;
+      time += dt;
+
+      const gAng = groundAngle(bike.x);
+      bike.vy += 680 * dt;
+
+      if (keys.left) bike.vAng -= 6.5 * dt;
+      if (keys.right) bike.vAng += 6.5 * dt;
+
+      if (bike.grounded) {
+        if (keys.gas) bike.vx += 360 * dt;
+        if (keys.brake) bike.vx -= 300 * dt;
+        bike.vx += Math.sin(gAng) * 190 * dt;
+        bike.vx *= Math.pow(0.42, dt);
+        bike.vx = Math.max(-80, Math.min(340, bike.vx));
+
+        bike.vAng += (gAng - bike.ang) * 9 * dt;
+        bike.vAng *= Math.pow(0.08, dt);
+      } else {
+        bike.vAng *= Math.pow(0.65, dt);
+      }
+
+      bike.x += bike.vx * dt;
+      bike.y += bike.vy * dt;
+      bike.ang += bike.vAng * dt;
+      bike.wheel += bike.vx * dt * 0.06;
+
+      if (bike.x < 40) { bike.x = 40; bike.vx = 0; }
+
+      const gy = groundY(bike.x);
+      if (bike.y + 24 >= gy) {
+        bike.y = gy - 24;
+        bike.vy = 0;
+        bike.grounded = true;
+      } else {
+        bike.grounded = false;
+      }
+
+      if (Math.abs(bike.ang) > 1.35) {
+        dead = true;
+        statusEl.textContent = "Rider fell! Press R or Restart to try again.";
+      }
+
+      const len = levels[lvl].len;
+      const pct = Math.max(0, Math.min(100, Math.round(((bike.x - 120) / (len - 120)) * 100)));
+      progEl.textContent = pct + "%";
+      timeEl.textContent = time.toFixed(1) + "s";
+
+      if (bike.x >= len) {
+        won = true;
+        statusEl.textContent = "Level " + (lvl + 1) + " clear! Press R or Restart for next level.";
+      }
+
+      camX = Math.max(0, bike.x - 210);
+    }
+
+    function drawWheel(x, y, r, rot) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.strokeStyle = "#1c1917";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = "#d6d3d1";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-r, 0); ctx.lineTo(r, 0);
+      ctx.moveTo(0, -r); ctx.lineTo(0, r);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function draw() {
+      // Sky
+      const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      sky.addColorStop(0, "#7c98ab");
+      sky.addColorStop(1, "#e7dccb");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Mountains
+      ctx.fillStyle = "#64748b";
+      ctx.beginPath();
+      ctx.moveTo(0, canvas.height);
+      for (let x = 0; x <= canvas.width; x += 24) {
+        const wx = x + camX * 0.2;
+        ctx.lineTo(x, 210 - Math.sin(wx * 0.005) * 45);
+      }
+      ctx.lineTo(canvas.width, canvas.height);
+      ctx.closePath();
+      ctx.fill();
+
+      // Ground
+      ctx.fillStyle = "#5c4033";
+      ctx.beginPath();
+      ctx.moveTo(0, canvas.height);
+      for (let x = 0; x <= canvas.width + 10; x += 8) {
+        ctx.lineTo(x, groundY(x + camX));
+      }
+      ctx.lineTo(canvas.width, canvas.height);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "#3f6212";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      for (let x = 0; x <= canvas.width + 10; x += 8) {
+        const y = groundY(x + camX);
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Finish flag
+      const fx = levels[lvl].len - camX;
+      if (fx > -30 && fx < canvas.width + 30) {
+        const fy = groundY(levels[lvl].len);
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(fx, fy - 75); ctx.stroke();
+        ctx.fillStyle = "#d97706";
+        ctx.fillRect(fx, fy - 75, 34, 22);
+      }
+
+      // Bike + Rider
+      ctx.save();
+      ctx.translate(bike.x - camX, bike.y);
+      ctx.rotate(bike.ang);
+
+      drawWheel(-22, 12, 12, bike.wheel);
+      drawWheel(22, 12, 12, bike.wheel);
+
+      // Frame
+      ctx.strokeStyle = "#d97706";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-22, 12); ctx.lineTo(-4, -4); ctx.lineTo(14, -4); ctx.lineTo(22, 12);
+      ctx.moveTo(-4, -4); ctx.lineTo(-2, 12);
+      ctx.stroke();
+
+      // Rider legs
+      ctx.strokeStyle = "#292524";
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(-4, -8); ctx.lineTo(4, 10); ctx.stroke();
+
+      // Rider torso
+      ctx.strokeStyle = "#3f4d3b";
+      ctx.lineWidth = 8;
+      ctx.beginPath(); ctx.moveTo(-4, -8); ctx.lineTo(5, -25); ctx.stroke();
+
+      // Rider arms
+      ctx.strokeStyle = "#3f4d3b";
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(4, -22); ctx.lineTo(15, -10); ctx.stroke();
+
+      // Head
+      ctx.fillStyle = "#c69c72";
+      ctx.beginPath(); ctx.arc(7, -33, 6.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#1c1917";
+      ctx.beginPath(); ctx.arc(7, -34.5, 7, Math.PI, 0); ctx.fill();
+
+      ctx.restore();
+    }
+
+    function loop(ts) {
+      if (!last) last = ts;
+      const dt = Math.min(0.04, (ts - last) / 1000);
+      last = ts;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    function bindHold(id, prop) {
+      const el = document.getElementById(id);
+      const down = () => { keys[prop] = true; el.classList.add("active"); };
+      const up = () => { keys[prop] = false; el.classList.remove("active"); };
+      el.addEventListener("mousedown", down);
+      window.addEventListener("mouseup", up);
+      el.addEventListener("touchstart", (e) => { e.preventDefault(); down(); });
+      window.addEventListener("touchend", up);
+    }
+
+    bindHold("bLeft", "left");
+    bindHold("bRight", "right");
+    bindHold("bBrake", "brake");
+    bindHold("bGas", "gas");
+
+    document.getElementById("bReset").addEventListener("click", () => reset(won));
+
+    window.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      if (k === "w" || k === "arrowup") { e.preventDefault(); keys.gas = true; }
+      if (k === "s" || k === "arrowdown") { e.preventDefault(); keys.brake = true; }
+      if (k === "a" || k === "arrowleft") { e.preventDefault(); keys.left = true; }
+      if (k === "d" || k === "arrowright") { e.preventDefault(); keys.right = true; }
+      if (k === "r") reset(won);
+    });
+
+    window.addEventListener("keyup", (e) => {
+      const k = e.key.toLowerCase();
+      if (k === "w" || k === "arrowup") keys.gas = false;
+      if (k === "s" || k === "arrowdown") keys.brake = false;
+      if (k === "a" || k === "arrowleft") keys.left = false;
+      if (k === "d" || k === "arrowright") keys.right = false;
+    });
+
+    reset(false);
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
